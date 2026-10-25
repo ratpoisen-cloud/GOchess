@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { fenPlacement, squareName, findLandedSquare, analyzeMove } from '@/lib/boardMove'
+import { fenPlacement, squareName, findLandedSquare, analyzeMove, moveEffects } from '@/lib/boardMove'
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 
@@ -55,35 +55,50 @@ describe('findLandedSquare', () => {
     expect(findLandedSquare(START, START)).toBeNull()
   })
 
-  it('возвращает null при взятии «епашта» (три изменившиеся клетки)', () => {
+  it('возвращает клетку приземления при взятии «епашта»', () => {
     const before = '4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1'
     const after = '4k3/8/3P4/8/8/8/8/4K3 b - - 0 1'
-    expect(findLandedSquare(before, after)).toBeNull()
+    expect(findLandedSquare(before, after)).toBe('d6')
   })
 })
 
 describe('analyzeMove', () => {
   it('обычный ход — без взятия', () => {
     const after = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1'
-    expect(analyzeMove(START, after)).toEqual({ landed: 'e4', capture: false })
+    expect(analyzeMove(START, after)).toEqual({ landed: 'e4', captured: null })
   })
 
-  it('взятие пешкой — capture: true', () => {
+  it('взятие пешкой — captured совпадает с landed', () => {
     const before = 'rnbqkbnr/pppppppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2'
     const after = 'rnbqkbnr/pppppppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2'
-    expect(analyzeMove(before, after)).toEqual({ landed: 'd5', capture: true })
+    expect(analyzeMove(before, after)).toEqual({ landed: 'd5', captured: 'd5' })
   })
 
-  it('взятие чёрной фигуры — capture: true (цвет считается по регистру FEN)', () => {
+  it('взятие чёрной фигуры — цвет считается по регистру FEN', () => {
     const before = '4k3/8/8/8/4n3/3P4/8/4K3 w - - 0 1'
     const after = '4k3/8/8/8/4P3/8/8/4K3 b - - 0 1'
-    expect(analyzeMove(before, after)).toEqual({ landed: 'e4', capture: true })
+    expect(analyzeMove(before, after)).toEqual({ landed: 'e4', captured: 'e4' })
   })
 
-  it('превращение со взятием — capture: true', () => {
+  it('превращение со взятием — captured совпадает с landed', () => {
     const before = '4r2k/4P3/8/8/8/8/8/4K3 w - - 0 1'
     const after = '4Q2k/8/8/8/8/8/8/4K3 b - - 0 1'
-    expect(analyzeMove(before, after)).toEqual({ landed: 'e8', capture: true })
+    expect(analyzeMove(before, after)).toEqual({ landed: 'e8', captured: 'e8' })
+  })
+
+  it('епашт белых — landed и captured на разных клетках', () => {
+    // Белая пешка e5 снимает чёрную d5 и встаёт на d6.
+    const before = '4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1'
+    const after = '4k3/8/3P4/8/8/8/8/4K3 b - - 0 1'
+    expect(analyzeMove(before, after)).toEqual({ landed: 'd6', captured: 'd5' })
+  })
+
+  it('епашт чёрных — landed и captured на разных клетках', () => {
+    // Чёрная пешка d4 снимает белую e4 (только что проехавшую на e4)
+    // и встаёт на e3.
+    const before = '4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 1'
+    const after = '4k3/8/8/8/8/4p3/8/4K3 w - - 0 2'
+    expect(analyzeMove(before, after)).toEqual({ landed: 'e3', captured: 'e4' })
   })
 
   it('восстановление партии — null', () => {
@@ -91,13 +106,33 @@ describe('analyzeMove', () => {
     expect(analyzeMove(START, restored)).toBeNull()
   })
 
-  it('епашт — null (три изменившиеся клетки)', () => {
-    const before = '4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1'
+  it('трёхклеточное изменение, где снята не пешка — null (не епашт)', () => {
+    // Три клетки изменились, но жертва — не пешка: это не епашт.
+    const before = '4k3/8/8/3n4/4P3/8/8/4K3 w - - 0 1'
     const after = '4k3/8/3P4/8/8/8/8/4K3 b - - 0 1'
     expect(analyzeMove(before, after)).toBeNull()
   })
 
   it('позиция не изменилась — null', () => {
     expect(analyzeMove(START, START)).toBeNull()
+  })
+})
+
+describe('moveEffects', () => {
+  it('обычный ход — пыль на клетке приземления', () => {
+    expect(moveEffects({ landed: 'e4', captured: null }))
+      .toEqual([{ square: 'e4', kind: 'dust' }])
+  })
+
+  it('обычное взятие — только кровь (кровь закрывает пыль)', () => {
+    expect(moveEffects({ landed: 'd5', captured: 'd5' }))
+      .toEqual([{ square: 'd5', kind: 'blood' }])
+  })
+
+  it('епашт — пыль при приземлении и кровь на клетке снятой пешки', () => {
+    expect(moveEffects({ landed: 'd6', captured: 'd5' })).toEqual([
+      { square: 'd6', kind: 'dust' },
+      { square: 'd5', kind: 'blood' },
+    ])
   })
 })

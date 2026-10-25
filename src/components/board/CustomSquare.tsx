@@ -1,17 +1,20 @@
 import { forwardRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react'
 import MoveDust from './MoveDust'
 import MoveSplash from './MoveSplash'
+import type { MoveFxItem } from '@/lib/boardMove'
 
 const BASE = import.meta.env.BASE_URL || '/'
 
-/** Эффект, который играется на клетке после хода. */
+/** Эффекты одного хода: что и на каких клетках показывать. */
 export interface MoveFx {
-  /** Клетка, куда встала фигура (для взятия — клетка снятой фигуры). */
-  square: string
-  /** Счётчик запусков: с новым ходом растёт и перезапускает эффект. */
+  /** Счётчик запусков: с новым ходом растёт и перезапускает эффекты. */
   seq: number
-  /** Обычный ход — пыль, взятие — всплеск крови. */
-  kind: 'dust' | 'blood'
+  /**
+   * Клетки с эффектами: пыль под приземлившейся фигурой и кровь на клетке
+   * снятой фигуры. Обычное взятие — одна клетка с кровью; «епашт» — две
+   * клетки: пыль и кровь играют одновременно.
+   */
+  items: MoveFxItem[]
 }
 
 /** Данные, которые нужны клетке для отрисовки подсветок и оверлеев. */
@@ -102,8 +105,8 @@ const CustomSquare = forwardRef<HTMLDivElement, CustomSquareProps>(function Cust
   const isSelected = selectedSquare === square && isSquareVisible
   const isLastMove = lastMove && (lastMove.from === square || lastMove.to === square) && isSquareVisible
   const isCheck = checkSquare === square && isSquareVisible
-  // Клетка, куда встала фигура: на ней играется эффект хода — пыль или кровь.
-  const isFxTarget = moveFx?.square === square
+  // Клетка с эффектом хода: пыль под фигурой или кровь снятой фигуры.
+  const fxKind = moveFx?.items.find((item) => item.square === square)?.kind
 
   const endGameUrl = endGameEmojiMap.get(square)
   const reactionEmoji = reactionEmojiMap.get(square)
@@ -173,11 +176,11 @@ const CustomSquare = forwardRef<HTMLDivElement, CustomSquareProps>(function Cust
       {isActiveMove && !isActiveCapture && <div key="move-highlight" className="highlight-possible" />}
       {isActiveCapture && <div key="capture-highlight" className="highlight-capture" />}
 
-      {isFxTarget && moveFx?.kind === 'dust' && (
-        <MoveDust key={`dust-${moveFx.seq}`} delay={animationDuration} />
+      {fxKind === 'dust' && (
+        <MoveDust key={`dust-${moveFx?.seq}`} delay={animationDuration} />
       )}
-      {isFxTarget && moveFx?.kind === 'blood' && (
-        <MoveSplash key={`splash-${moveFx.seq}`} delay={animationDuration} />
+      {fxKind === 'blood' && (
+        <MoveSplash key={`splash-${moveFx?.seq}`} delay={animationDuration} />
       )}
 
       {bombs.includes(square) && isSquareVisible && (

@@ -2,7 +2,7 @@ import { useMemo, useState, useRef, useCallback, useEffect, forwardRef } from 'r
 import { Chessboard } from 'react-chessboard'
 import { useBoardStore } from '@/stores/boardStore'
 import { useReactionStore } from '@/stores/reactionStore'
-import { analyzeMove } from '@/lib/boardMove'
+import { analyzeMove, moveEffects, type MoveFxItem } from '@/lib/boardMove'
 import BoardCoordinates from './BoardCoordinates'
 import CustomSquare, { type CustomSquareData } from './CustomSquare'
 import type { EngineAPI } from '@/lib/engine'
@@ -86,14 +86,15 @@ export default function ChessBoard({
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reactionEmojis = useReactionStore((s) => s.reactions)
 
-  // Куда встала фигура: клетка, на которой играется эффект хода. Обычный ход
-  // поднимает пыль из-под ноги, взятие — всплеск крови.
-  // Определяем по двум соседним позициям — так эффект срабатывает только на
+  // Куда встала фигура: клетки с эффектами хода. Обычный ход поднимает пыль
+  // из-под ноги, взятие — всплеск крови (при «епаште» пыль и кровь на разных
+  // клетках и играют одновременно).
+  // Определяем по двум соседним позициям — так эффект срабатывают только на
   // настоящем ходе: восстановление партии, отмена хода и смена задачи
   // меняют позицию сразу на несколько клеток и эффектов не дают.
   const currentPosition = position || game?.fen() || null
   const prevPositionRef = useRef<string | null>(null)
-  const [moveFx, setMoveFx] = useState<{ square: string; seq: number; kind: 'dust' | 'blood' } | null>(null)
+  const [moveFx, setMoveFx] = useState<{ seq: number; items: MoveFxItem[] } | null>(null)
 
   useEffect(() => {
     const prev = prevPositionRef.current
@@ -102,9 +103,8 @@ export default function ChessBoard({
     const move = analyzeMove(prev, currentPosition)
     if (!move) return
     setMoveFx((current) => ({
-      square: move.landed,
       seq: (current?.seq ?? 0) + 1,
-      kind: move.capture ? 'blood' : 'dust',
+      items: moveEffects(move),
     }))
   }, [currentPosition])
 
