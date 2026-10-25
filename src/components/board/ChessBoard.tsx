@@ -1,11 +1,27 @@
-import { useMemo, useState, useRef, useCallback, useEffect } from 'react'
+import { useMemo, useState, useRef, useCallback, useEffect, forwardRef } from 'react'
 import { Chessboard } from 'react-chessboard'
 import { useBoardStore } from '@/stores/boardStore'
 import { useReactionStore } from '@/stores/reactionStore'
-import { findLandedSquare } from '@/lib/boardMove'
+import { analyzeMove } from '@/lib/boardMove'
 import BoardCoordinates from './BoardCoordinates'
-import MoveDust from './MoveDust'
+import CustomSquare, { type CustomSquareData } from './CustomSquare'
 import type { EngineAPI } from '@/lib/engine'
+
+/** Аргументы, с которыми react-chessboard вызывает `customSquare`. */
+interface CustomSquareArgs {
+  square: string
+  children: React.ReactNode
+  style: Record<string, string | number>
+}
+
+/**
+ * Тип пропа `customSquare` у `<Chessboard>`.
+ *
+ * Библиотека типизирует его как `FC<CustomSquareProps>`, но рендерит через
+ * `jsx(CustomSquare, { ref, ... })` — то есть принимает forwardRef-компонент.
+ * Каст закрывает расхождение типов с рантайм-контрактом библиотеки.
+ */
+type ChessboardCustomSquare = NonNullable<React.ComponentProps<typeof Chessboard>['customSquare']>
 
 interface ChessBoardProps {
   game?: EngineAPI | any
@@ -40,8 +56,6 @@ interface ChessBoardProps {
   bombs?: string[]
 }
 
-const BASE = import.meta.env.BASE_URL || '/'
-
 export default function ChessBoard({
   game,
   position,
@@ -72,21 +86,26 @@ export default function ChessBoard({
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reactionEmojis = useReactionStore((s) => s.reactions)
 
-  // Куда встала фигура: клетка, на которой поднимается пыль из-под ноги.
+  // Куда встала фигура: клетка, на которой играется эффект хода. Обычный ход
+  // поднимает пыль из-под ноги, взятие — всплеск крови.
   // Определяем по двум соседним позициям — так эффект срабатывает только на
   // настоящем ходе: восстановление партии, отмена хода и смена задачи
-  // меняют позицию сразу на несколько клеток и пыли не дают.
+  // меняют позицию сразу на несколько клеток и эффектов не дают.
   const currentPosition = position || game?.fen() || null
   const prevPositionRef = useRef<string | null>(null)
-  const [dust, setDust] = useState<{ square: string; seq: number } | null>(null)
+  const [moveFx, setMoveFx] = useState<{ square: string; seq: number; kind: 'dust' | 'blood' } | null>(null)
 
   useEffect(() => {
     const prev = prevPositionRef.current
     prevPositionRef.current = currentPosition
     if (!prev || !currentPosition) return
-    const landed = findLandedSquare(prev, currentPosition)
-    if (!landed) return
-    setDust((current) => ({ square: landed, seq: (current?.seq ?? 0) + 1 }))
+    const move = analyzeMove(prev, currentPosition)
+    if (!move) return
+    setMoveFx((current) => ({
+      square: move.landed,
+      seq: (current?.seq ?? 0) + 1,
+      kind: move.capture ? 'blood' : 'dust',
+    }))
   }, [currentPosition])
 
   const handleContextMenu = useCallback((square: string, e: React.MouseEvent) => {
@@ -152,9 +171,14 @@ export default function ChessBoard({
   const isGameOver = game?.isGameOver ? game.isGameOver() : false
 
   // Pre-compute sets/maps for fast lookup in customSquare
-  const moveSet = useMemo(() => new Set(activeMoveDetails.map((m: any) => m.to)), [activeMoveDetails])
-  const captureSet = useMemo(() => new Set(
-    activeMoveDetails.filter((m: any) => m.flags.includes('c') || m.flags.includes('e')).map((m: any) => m.to)
+  const moveSet = useMemo(
+    () => new Set<string>(activeMoveDetails.map((m: { to: string }) => m.to)),
+    [activeMoveDetails]
+  )
+  const captureSet = useMemo(() => new Set<string>(
+    activeMoveDetails
+      .filter((m: { flags: string }) => m.flags.includes('c') || m.flags.includes('e'))
+      .map((m: { to: string }) => m.to)
   ), [activeMoveDetails])
   const endGameEmojiMap = useMemo(() => {
     const map = new Map<string, string>()
@@ -213,122 +237,52 @@ export default function ChessBoard({
     return pieces
   }, [getPieceUrl, selectedPieceSet, isPixelArt, pieceHeight, pieceBottomMargin])
 
-  const customSquare = useCallback(({ square, children, style }: { square: string; children: React.ReactNode; style: Record<string, string | number> }) => {
-    const isSquareVisible = !visibleSquares || visibleSquares.includes(square)
+  // Данные клеток: подсветки, оверлеи, туман и данные для эффекта пыли.
+  // react-chessboard вызывает `customSquare` как ТИП компонента, поэтому её
+  // identity нельзя менять: смена функции перемонтирует все 64 клетки, а
+  // вместе с ними — эффект пыли (его таймеры стартуют заново, и пыль
+  // вспыхивает при каждом рендере доски, например при движении курсора).
+  // Меняющиеся данные передаём через ref — сама функция стабильна навсегда.
+  const squareData: CustomSquareData = {
+    moveSet,
+    captureSet,
+    endGameEmojiMap,
+    reactionEmojiMap,
+    visibleSquares,
+    boardOrientation,
+    selectedSquare,
+    lastMove,
+    checkSquare,
+    isGameOver,
+    isCheckmate,
+    defeatedKingSquare,
+    bombs,
+    moveFx,
+    animationDuration,
+    getPiece: (square: string) => (game?.get ? game.get(square as any) : null),
+    onHoverSquare: setHoveredSquare,
+    onSquareMouseEnter,
+    onSquareMouseLeave,
+    onContextMenu: handleContextMenu,
+    onTouchStart: handleTouchStart,
+    onTouchEnd: handleTouchEnd,
+    onTouchMove: handleTouchMove,
+  }
+  const squareDataRef = useRef(squareData)
+  squareDataRef.current = squareData
 
-    const fileIdx = square.charCodeAt(0) - 97
-    const rankIdx = 8 - parseInt(square[1], 10)
-    const x = boardOrientation === 'black' ? 7 - fileIdx : fileIdx
-    const y = boardOrientation === 'black' ? 7 - rankIdx : rankIdx
-    const bgX = (x / 11) * 100
-    const bgY = (y / 11) * 100
-
-    const isActiveMove = moveSet.has(square) && isSquareVisible
-    const isActiveCapture = captureSet.has(square) && isSquareVisible
-    const isSelected = selectedSquare === square && isSquareVisible
-    const isLastMove = lastMove && (lastMove.from === square || lastMove.to === square) && isSquareVisible
-    const isCheck = checkSquare === square && isSquareVisible
-    // Клетка, куда встала фигура: на ней поднимается пыль из-под ноги.
-    const isDustTarget = dust?.square === square
-
-    const endGameUrl = endGameEmojiMap.get(square)
-    const reactionEmoji = reactionEmojiMap.get(square)
-
-    return (
-      <div
-        style={{ ...style, position: 'relative' }}
-        data-square={square}
-        className={`
-          ${isSelected ? 'highlight-selected' : ''}
-          ${isLastMove ? 'highlight-last-move' : ''}
-          ${isCheck ? 'highlight-check' : ''}
-        `}
-        onMouseEnter={() => {
-          if (isGameOver) return
-          const piece = game?.get ? game.get(square as any) : null
-          if (piece) setHoveredSquare(square)
-          onSquareMouseEnter?.(square)
-        }}
-        onMouseLeave={() => {
-          setHoveredSquare(null)
-          onSquareMouseLeave?.()
-        }}
-        onContextMenu={(e) => handleContextMenu(square, e)}
-        onTouchStart={(e) => handleTouchStart(square, e)}
-        onTouchEnd={handleTouchEnd}
-        onTouchMove={handleTouchMove}
-      >
-        <div
-          key="piece"
-          style={{
-            width: '100%',
-            height: '100%',
-            transform: (defeatedKingSquare === square || (isCheckmate && isCheck)) ? 'rotate(90deg)' : 'none',
-            transition: 'transform 0.8s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.8s ease-in-out',
-            transformOrigin: 'center center',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1,
-            opacity: isSquareVisible ? 1 : 0
-          }}
-        >
-          {children}
-        </div>
-
-        <div
-          key="fog"
-          className="absolute inset-0 z-10 pointer-events-none transition-opacity duration-700 ease-in-out"
-          style={{
-            backgroundColor: '#1a1c2c',
-            backgroundImage: `url(${BASE}engine/fog.svg)`,
-            backgroundSize: '1200%',
-            backgroundRepeat: 'repeat',
-            backgroundPosition: `${bgX}% ${bgY}%`,
-            backgroundBlendMode: 'overlay',
-            filter: 'grayscale(1) contrast(1.1) brightness(0.9)',
-            imageRendering: 'pixelated',
-            opacity: isSquareVisible ? 0 : 1,
-            display: visibleSquares ? 'block' : 'none'
-          }}
-        />
-
-        {/* Ключи обязательны: без них React сверяет соседей по индексу, и при
-            появлении/исчезновении подсветки эффект пыли перемонтируется —
-            его таймеры стартуют заново и пыль вспыхивает без хода. */}
-        {isActiveMove && !isActiveCapture && <div key="move-highlight" className="highlight-possible" />}
-        {isActiveCapture && <div key="capture-highlight" className="highlight-capture" />}
-
-        {isDustTarget && (
-          <MoveDust key={`dust-${dust?.seq}`} delay={animationDuration} />
-        )}
-
-        {bombs.includes(square) && isSquareVisible && (
-          <div key="bomb" className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
-            <div className="animate-pulse flex items-center justify-center" style={{ width: '45%', height: '45%', filter: 'drop-shadow(0 0 6px rgba(239, 68, 68, 0.75))' }}>
-              <img src={`${BASE}emojis/spells/bomb.png`} alt="bomb" className="w-full h-full object-contain" style={{ imageRendering: 'pixelated' }} />
-            </div>
-          </div>
-        )}
-
-        {endGameUrl && (
-          <div key="endgame" className="absolute inset-0 flex items-center justify-center pointer-events-none z-[60]">
-            <div className="animate-bounce-subtle flex items-center justify-center" style={{ width: '60%', height: '60%', filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.5))' }}>
-              <img src={endGameUrl} alt="endgame-status" className="w-full h-full object-contain" />
-            </div>
-          </div>
-        )}
-
-        {reactionEmoji && (
-          <div key="reaction" className="absolute inset-0 flex items-center justify-center pointer-events-none z-50">
-            <div className="animate-bounce flex items-center justify-center" style={{ width: '45%', height: '45%' }}>
-              <img src={reactionEmoji.emojiUrl} alt="reaction" className="w-full h-full object-contain" />
-            </div>
-          </div>
-        )}
-      </div>
-    )
-  }, [moveSet, captureSet, endGameEmojiMap, reactionEmojiMap, visibleSquares, boardOrientation, selectedSquare, lastMove, checkSquare, isGameOver, game, onSquareMouseEnter, onSquareMouseLeave, handleContextMenu, handleTouchStart, handleTouchEnd, handleTouchMove, defeatedKingSquare, isCheckmate, bombs, dust, animationDuration])
+  // forwardRef — чтобы react-chessboard мог передать клетке свой ref
+  // (иначе React ругается «Function components cannot be given refs»).
+  // Экземпляр создаётся один раз: identity компонента менять нельзя.
+  const customSquareRef = useRef<React.ForwardRefExoticComponent<
+    CustomSquareArgs & React.RefAttributes<HTMLDivElement>
+  > | null>(null)
+  if (customSquareRef.current === null) {
+    customSquareRef.current = forwardRef<HTMLDivElement, CustomSquareArgs>((args, ref) => (
+      <CustomSquare {...squareDataRef.current} {...args} ref={ref} />
+    ))
+  }
+  const customSquare = customSquareRef.current as unknown as ChessboardCustomSquare
 
   return (
     <div

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { fenPlacement, squareName, findLandedSquare } from '@/lib/boardMove'
+import { fenPlacement, squareName, findLandedSquare, analyzeMove } from '@/lib/boardMove'
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 
@@ -59,5 +59,45 @@ describe('findLandedSquare', () => {
     const before = '4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1'
     const after = '4k3/8/3P4/8/8/8/8/4K3 b - - 0 1'
     expect(findLandedSquare(before, after)).toBeNull()
+  })
+})
+
+describe('analyzeMove', () => {
+  it('обычный ход — без взятия', () => {
+    const after = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1'
+    expect(analyzeMove(START, after)).toEqual({ landed: 'e4', capture: false })
+  })
+
+  it('взятие пешкой — capture: true', () => {
+    const before = 'rnbqkbnr/pppppppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2'
+    const after = 'rnbqkbnr/pppppppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2'
+    expect(analyzeMove(before, after)).toEqual({ landed: 'd5', capture: true })
+  })
+
+  it('взятие чёрной фигуры — capture: true (цвет считается по регистру FEN)', () => {
+    const before = '4k3/8/8/8/4n3/3P4/8/4K3 w - - 0 1'
+    const after = '4k3/8/8/8/4P3/8/8/4K3 b - - 0 1'
+    expect(analyzeMove(before, after)).toEqual({ landed: 'e4', capture: true })
+  })
+
+  it('превращение со взятием — capture: true', () => {
+    const before = '4r2k/4P3/8/8/8/8/8/4K3 w - - 0 1'
+    const after = '4Q2k/8/8/8/8/8/8/4K3 b - - 0 1'
+    expect(analyzeMove(before, after)).toEqual({ landed: 'e8', capture: true })
+  })
+
+  it('восстановление партии — null', () => {
+    const restored = 'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 4 4'
+    expect(analyzeMove(START, restored)).toBeNull()
+  })
+
+  it('епашт — null (три изменившиеся клетки)', () => {
+    const before = '4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1'
+    const after = '4k3/8/3P4/8/8/8/8/4K3 b - - 0 1'
+    expect(analyzeMove(before, after)).toBeNull()
+  })
+
+  it('позиция не изменилась — null', () => {
+    expect(analyzeMove(START, START)).toBeNull()
   })
 })

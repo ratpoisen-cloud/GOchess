@@ -39,6 +39,30 @@ export function squareName(index: number): string {
  * там пыль из-под ноги показывать нечего.
  */
 export function findLandedSquare(prevFen: string, nextFen: string): string | null {
+  return analyzeMove(prevFen, nextFen)?.landed ?? null
+}
+
+/** Ход, опознанный по двум соседним позициям. */
+export interface AnalyzedMove {
+  /** Клетка, на которую встала фигура. */
+  landed: string
+  /** Фигура встала на клетку соперника — на ней вспыхивает кровь. */
+  capture: boolean
+}
+
+/**
+ * Один ход по двум соседним позициям: куда встала фигура и было ли взятие.
+ *
+ * Критерий «один ход» тот же, что у пыли: позиция изменилась ровно на две
+ * клетки — откуда ушла фигура и куда встала. Всё остальное (восстановление
+ * партии, отмена, смена задачи, «епашт» — три изменённые клетки) не ход и
+ * возвращает `null`.
+ *
+ * Взятие — на клетке назначения в исходной позиции стояла фигура противника:
+ * её цвет отличается от цвета вставшей фигуры. Превращение со взятием тоже
+ * ловится — встал ферзь вместо пешки соперника.
+ */
+export function analyzeMove(prevFen: string, nextFen: string): AnalyzedMove | null {
   const before = fenPlacement(prevFen)
   const after = fenPlacement(nextFen)
   if (before.length !== 64 || after.length !== 64) return null
@@ -52,5 +76,17 @@ export function findLandedSquare(prevFen: string, nextFen: string): string | nul
 
   // Клетка назначения — та, где после хода появилась фигура.
   const landed = changed.find((i) => after[i] !== '')
-  return landed === undefined ? null : squareName(landed)
+  if (landed === undefined) return null
+
+  const captured = before[landed]
+  const capture = captured !== '' && isOppositeColor(captured, after[landed])
+
+  return { landed: squareName(landed), capture }
+}
+
+/** Фигуры разных цветов: FEN пишет белые заглавными, чёрные — строчными. */
+function isOppositeColor(a: string, b: string): boolean {
+  const aIsWhite = a === a.toUpperCase()
+  const bIsWhite = b === b.toUpperCase()
+  return aIsWhite !== bIsWhite
 }
