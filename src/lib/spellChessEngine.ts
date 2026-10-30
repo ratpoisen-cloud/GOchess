@@ -18,30 +18,71 @@ export interface EngineMove {
   lan: string
 }
 
-export type SpellName = 'jump' | 'shield' | 'freeze' | 'portal' | 'blast' | 'berserk' | 'divineGrace' | 'shadowGrave' | 'mirage'
+export type SpellName =
+  | 'jump'
+  | 'shield'
+  | 'freeze'
+  | 'portal'
+  | 'blast'
+  | 'berserk'
+  | 'divineGrace'
+  | 'shadowGrave'
+  | 'mirage'
+  | 'barricade'
+  | 'chainLightning'
 
-export const FREE_ACTIONS: SpellName[] = ['jump', 'shield', 'portal']
-export const TERMINAL_ACTIONS: SpellName[] = ['freeze', 'blast', 'berserk', 'divineGrace', 'shadowGrave', 'mirage']
+export const FREE_ACTIONS: SpellName[] = ['jump', 'shield', 'portal', 'barricade']
+export const TERMINAL_ACTIONS: SpellName[] = [
+  'freeze',
+  'blast',
+  'berserk',
+  'divineGrace',
+  'shadowGrave',
+  'mirage',
+  'chainLightning',
+]
+
+export const MAX_MANA = 10
+export const INITIAL_MANA: Record<Color, number> = {
+  w: 1, // Белые начинают с 1 маны (Jump стоит 2 — раш 1-го хода исключён)
+  b: 2, // Чёрные начинают с 2 маны для компенсации первого хода
+}
+
+export const MANA_COSTS: Record<SpellName, number> = {
+  jump: 2,
+  shield: 2,
+  barricade: 3,
+  chainLightning: 4,
+  mirage: 3,
+  freeze: 4,
+  portal: 4,
+  divineGrace: 3,
+  berserk: 5,
+  shadowGrave: 5,
+  blast: 6,
+}
 
 export const SPELL_UNLOCK: Record<SpellName, number> = {
   jump: 1,
   shield: 7,
+  barricade: 7,
+  berserk: 13,
+  chainLightning: 13,
   freeze: 19,
   portal: 19,
-  blast: 31,
-  berserk: 13,
+  mirage: 19,
   divineGrace: 25,
   shadowGrave: 25,
-  mirage: 25,
+  blast: 31,
 }
 
 export const WHITE_CHARGES: Record<SpellName, number> = {
-  jump: 3, shield: 2, freeze: 2, portal: 1, blast: 1,
+  jump: 3, shield: 2, barricade: 2, chainLightning: 2, freeze: 2, portal: 1, blast: 1,
   berserk: 1, divineGrace: 1, shadowGrave: 0, mirage: 0,
 }
 
 export const BLACK_CHARGES: Record<SpellName, number> = {
-  jump: 3, shield: 2, freeze: 2, portal: 1, blast: 1,
+  jump: 3, shield: 2, barricade: 2, chainLightning: 2, freeze: 2, portal: 1, blast: 1,
   berserk: 0, divineGrace: 0, shadowGrave: 1, mirage: 1,
 }
 
@@ -55,9 +96,11 @@ export interface SpellState {
   // ply, and FEN alone cannot carry it (fen() used to hardcode fullmove = 1,
   // which pinned the turn number to 1-2 and left 8 of 9 spells locked).
   halfMoveCount: number;
+  mana: Record<Color, number>;
   frozenSquares: Record<string, number>;
   jumpSquare: string | null;
   shieldedSquares: Record<string, number>;
+  blessedSquares: Record<string, number>;
   portals: { from: string; to: string; expiry: number } | null;
   bombs: Record<string, Color>;
   berserkTransforms: Record<string, { fromType: PieceType; expiry: number }>;
@@ -97,9 +140,11 @@ export class SpellChessEngine {
     this._turn = 'w';
     this.spellState = {
       halfMoveCount: 0,
+      mana: { w: INITIAL_MANA.w, b: INITIAL_MANA.b },
       frozenSquares: {},
       jumpSquare: null,
       shieldedSquares: {},
+      blessedSquares: {},
       portals: null,
       bombs: {},
       berserkTransforms: {},
@@ -122,8 +167,10 @@ export class SpellChessEngine {
   reset() {
     this.load('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
     this.halfMoveCount = 0;
+    this.spellState.mana = { w: INITIAL_MANA.w, b: INITIAL_MANA.b };
     this.spellState.frozenSquares = {};
     this.spellState.shieldedSquares = {};
+    this.spellState.blessedSquares = {};
     this.spellState.jumpSquare = null;
     this.spellState.portals = null;
     this.spellState.bombs = {};
@@ -148,6 +195,11 @@ export class SpellChessEngine {
 
     const fullmoveNum = parseInt(parts[5]) || 1;
     this.halfMoveCount = (fullmoveNum - 1) * 2 + (this._turn === 'b' ? 1 : 0);
+
+    // Derive accumulated mana from fullmove if loading a position mid-game
+    const accumulatedManaW = Math.min(MAX_MANA, INITIAL_MANA.w + Math.max(0, fullmoveNum - 1));
+    const accumulatedManaB = Math.min(MAX_MANA, INITIAL_MANA.b + Math.max(0, fullmoveNum - 1));
+    this.spellState.mana = { w: accumulatedManaW, b: accumulatedManaB };
 
     const rows = position.split('/');
     for (let r = 0; r < 8; r++) {
@@ -410,9 +462,14 @@ export class SpellChessEngine {
     return true;
   }
 
-  private canAffordSpell(spell: SpellName): { ok: boolean; reason?: 'charges' | 'locked' | 'color' } {
-    const charge = this.spellState.charges[this._turn][spell]
-    if (!charge || charge <= 0) return { ok: false, reason: 'charges' }
+  canAffordSpell(spell: SpellName): { ok: boolean; reason?: 'charges' | 'mana' | 'locked' | 'color' } {
+    const cost = MANA_COSTS[spell] ?? 2
+    if (!this.spellState.mana) {
+      this.spellState.mana = { w: INITIAL_MANA.w, b: INITIAL_MANA.b }
+    }
+    const currentMana = this.spellState.mana[this._turn] ?? 0
+    if (currentMana < cost) return { ok: false, reason: 'mana' }
+
     const currentTurnNum = this.getTurnNumber()
     if (currentTurnNum < SPELL_UNLOCK[spell]) return { ok: false, reason: 'locked' }
     if (spell === 'divineGrace' && this._turn !== 'w') return { ok: false, reason: 'color' }
@@ -420,13 +477,29 @@ export class SpellChessEngine {
     return { ok: true }
   }
 
+  deductMana(spell: SpellName) {
+    const cost = MANA_COSTS[spell] ?? 2
+    if (!this.spellState.mana) {
+      this.spellState.mana = { w: INITIAL_MANA.w, b: INITIAL_MANA.b }
+    }
+    this.spellState.mana[this._turn] = Math.max(0, this.spellState.mana[this._turn] - cost)
+    if (this.spellState.charges?.[this._turn]?.[spell] !== undefined) {
+      this.spellState.charges[this._turn][spell] = Math.max(0, this.spellState.charges[this._turn][spell] - 1)
+    }
+  }
+
   private deductCharge(spell: SpellName) {
-    this.spellState.charges[this._turn][spell]--
+    this.deductMana(spell)
   }
 
   completeTurn() {
     this._turn = this._turn === 'w' ? 'b' : 'w'
     this.halfMoveCount++
+
+    if (!this.spellState.mana) {
+      this.spellState.mana = { w: INITIAL_MANA.w, b: INITIAL_MANA.b }
+    }
+    this.spellState.mana[this._turn] = Math.min(MAX_MANA, (this.spellState.mana[this._turn] ?? 0) + 1)
 
     // Process pending blast mine — explodes at start of caster's next turn
     if (this.spellState.pendingBlastMine && this.spellState.pendingBlastMine.color === this._turn) {
@@ -521,10 +594,27 @@ export class SpellChessEngine {
       delete this.spellState.bombs[landingSq];
     }
 
+    // Harvest mana on capture
+    if (captured) {
+      let harvest = 1;
+      if (captured.type === 'n' || captured.type === 'b') harvest = 2;
+      else if (captured.type === 'r' || captured.type === 'q') harvest = 3;
+      if (!this.spellState.mana) {
+        this.spellState.mana = { w: INITIAL_MANA.w, b: INITIAL_MANA.b };
+      }
+      this.spellState.mana[piece.color] = Math.min(MAX_MANA, (this.spellState.mana[piece.color] ?? 0) + harvest);
+    }
+
     this.spellState.jumpSquare = null;
 
     this._turn = this._turn === 'w' ? 'b' : 'w';
     this.halfMoveCount++;
+
+    // Turn start mana bonus
+    if (!this.spellState.mana) {
+      this.spellState.mana = { w: INITIAL_MANA.w, b: INITIAL_MANA.b };
+    }
+    this.spellState.mana[this._turn] = Math.min(MAX_MANA, (this.spellState.mana[this._turn] ?? 0) + 1);
 
     // Process pending blast mine — explodes at start of this player's turn
     if (this.spellState.pendingBlastMine && this.spellState.pendingBlastMine.color === this._turn) {
@@ -576,6 +666,15 @@ export class SpellChessEngine {
     this.spellState.portals = { from, to, expiry: this.halfMoveCount + 6 };
     this.deductCharge('portal')
     return true;
+  }
+
+  castBarricade(targetSquare: string): boolean {
+    const check = this.canAffordSpell('barricade')
+    if (!check.ok) return false
+    if (this.getPiece(targetSquare) || this.isImpassable(targetSquare)) return false
+    this.spellState.impassableSquares[targetSquare] = this.halfMoveCount + 4
+    this.deductCharge('barricade')
+    return true
   }
 
   // --- TERMINAL ACTIONS (call completeTurn after) ---
@@ -643,12 +742,18 @@ export class SpellChessEngine {
         }
       }
     }
+    // Holy blessing: gives immunity to blast mines and direct spell damage
+    const centerPiece = this.getPiece(targetSquare);
+    if (centerPiece && centerPiece.color === this._turn) {
+      if (!this.spellState.blessedSquares) this.spellState.blessedSquares = {};
+      this.spellState.blessedSquares[targetSquare] = this.halfMoveCount + 4;
+    }
     this.deductCharge('divineGrace')
     this.completeTurn()
     return true;
   }
 
-  castShadowGrave(targetSquare: string): boolean {
+  castShadowGrave(targetSquare: string, chosenVictimSquare?: string): boolean {
     const check = this.canAffordSpell('shadowGrave')
     if (!check.ok) return false
     const piece = this.getPiece(targetSquare);
@@ -662,7 +767,7 @@ export class SpellChessEngine {
     this.spellState.impassableSquares[targetSquare] = this.halfMoveCount + 6;
 
     // Find adjacent enemy pieces (not king)
-    const adjacentEnemies: string[] = [];
+    const adjacentEnemies: { sq: string; r: number; c: number; type: PieceType }[] = [];
     for (let dr = -1; dr <= 1; dr++) {
       for (let dc = -1; dc <= 1; dc++) {
         if (dr === 0 && dc === 0) continue;
@@ -670,22 +775,68 @@ export class SpellChessEngine {
         if (tr >= 0 && tr < 8 && tc >= 0 && tc < 8) {
           const enemy = this._pieces[tr][tc];
           if (enemy && enemy.color !== this._turn && enemy.type !== 'k') {
-            adjacentEnemies.push(this.idxToSq(tr, tc));
+            const sq = this.idxToSq(tr, tc);
+            adjacentEnemies.push({ sq, r: tr, c: tc, type: enemy.type });
           }
         }
       }
     }
 
-    // Remove one random adjacent enemy
+    // Deterministic selection or player-chosen victim (no pure RNG)
     if (adjacentEnemies.length > 0) {
-      const target = adjacentEnemies[Math.floor(Math.random() * adjacentEnemies.length)];
-      const { r: er, c: ec } = this.sqToIdx(target);
-      this._pieces[er][ec] = null;
+      let targetVictim = adjacentEnemies[0];
+      if (chosenVictimSquare) {
+        const found = adjacentEnemies.find((e) => e.sq === chosenVictimSquare);
+        if (found) targetVictim = found;
+      } else {
+        // Destroy least valuable enemy piece first (pawn -> minor -> rook -> queen)
+        const order: Record<PieceType, number> = { p: 1, n: 2, b: 2, r: 3, q: 4, k: 5 };
+        adjacentEnemies.sort((a, b) => order[a.type] - order[b.type]);
+        targetVictim = adjacentEnemies[0];
+      }
+      this._pieces[targetVictim.r][targetVictim.c] = null;
     }
 
     this.deductCharge('shadowGrave')
     this.completeTurn()
     return true;
+  }
+
+  castChainLightning(targetSquare: string): boolean {
+    const check = this.canAffordSpell('chainLightning')
+    if (!check.ok) return false
+    const targetPiece = this.getPiece(targetSquare)
+    if (!targetPiece || targetPiece.color === this._turn || targetPiece.type === 'k') return false
+    const isProtected =
+      this.spellState.shieldedSquares[targetSquare] > this.halfMoveCount ||
+      this.spellState.blessedSquares?.[targetSquare] > this.halfMoveCount
+    if (isProtected) return false
+
+    const { r: r1, c: c1 } = this.sqToIdx(targetSquare)
+    this._pieces[r1][c1] = null
+
+    // Chain arc to one adjacent orthogonal enemy piece (not king)
+    const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+    for (const [dr, dc] of dirs) {
+      const tr = r1 + dr, tc = c1 + dc
+      if (tr >= 0 && tr < 8 && tc >= 0 && tc < 8) {
+        const p2 = this._pieces[tr][tc]
+        if (p2 && p2.color !== this._turn && p2.type !== 'k') {
+          const sq2 = this.idxToSq(tr, tc)
+          const p2Protected =
+            this.spellState.shieldedSquares[sq2] > this.halfMoveCount ||
+            this.spellState.blessedSquares?.[sq2] > this.halfMoveCount
+          if (!p2Protected) {
+            this._pieces[tr][tc] = null
+            break
+          }
+        }
+      }
+    }
+
+    this.deductCharge('chainLightning')
+    this.completeTurn()
+    return true
   }
 
   castMirage(sq1: string, sq2: string): boolean {
@@ -735,7 +886,9 @@ export class SpellChessEngine {
         if (tr >= 0 && tr < 8 && tc >= 0 && tc < 8) {
           const sq = this.idxToSq(tr, tc);
           const p = this._pieces[tr][tc];
-          const isShielded = this.spellState.shieldedSquares[sq] > this.halfMoveCount;
+          const isShielded =
+            this.spellState.shieldedSquares[sq] > this.halfMoveCount ||
+            (this.spellState.blessedSquares?.[sq] > this.halfMoveCount);
           if (p && p.type !== 'k' && !isShielded) {
             this._pieces[tr][tc] = null;
           }
@@ -789,9 +942,11 @@ export class SpellChessEngine {
     const s = this.spellState
     return {
       halfMoveCount: s.halfMoveCount,
+      mana: s.mana ? { ...s.mana } : { w: INITIAL_MANA.w, b: INITIAL_MANA.b },
       frozenSquares: { ...s.frozenSquares },
       jumpSquare: s.jumpSquare,
       shieldedSquares: { ...s.shieldedSquares },
+      blessedSquares: { ...(s.blessedSquares || {}) },
       portals: s.portals ? { ...s.portals } : null,
       bombs: { ...s.bombs },
       berserkTransforms: Object.fromEntries(
@@ -977,9 +1132,13 @@ export class SpellChessEngine {
         typeof parsed.halfMoveCount === 'number'
           ? parsed.halfMoveCount
           : this.spellState.halfMoveCount ?? 0,
+      mana: parsed.mana
+        ? { w: parsed.mana.w ?? INITIAL_MANA.w, b: parsed.mana.b ?? INITIAL_MANA.b }
+        : { w: INITIAL_MANA.w, b: INITIAL_MANA.b },
       frozenSquares: { ...(parsed.frozenSquares || {}) },
       jumpSquare: parsed.jumpSquare ?? null,
       shieldedSquares: { ...(parsed.shieldedSquares || {}) },
+      blessedSquares: { ...(parsed.blessedSquares || {}) },
       portals: parsed.portals ? { ...parsed.portals } : null,
       bombs: { ...(parsed.bombs || {}) },
       berserkTransforms: Object.fromEntries(

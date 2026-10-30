@@ -1,10 +1,18 @@
-import { type SpellName, SPELL_UNLOCK, FREE_ACTIONS, WHITE_CHARGES, BLACK_CHARGES } from '@/lib/spellChessEngine'
+import {
+  type SpellName,
+  SPELL_UNLOCK,
+  FREE_ACTIONS,
+  MANA_COSTS,
+  WHITE_CHARGES,
+  BLACK_CHARGES,
+} from '@/lib/spellChessEngine'
 
 const BASE = (import.meta as any).env?.BASE_URL || '/'
 
 const SPELL_ICONS: Record<SpellName, string> = {
   jump: 'jump.png',
   shield: 'shield.png',
+  barricade: 'barricade.png',
   freeze: 'freezing.png',
   portal: 'portal.png',
   blast: 'bomb.png',
@@ -12,6 +20,7 @@ const SPELL_ICONS: Record<SpellName, string> = {
   divineGrace: 'divineGrace.png',
   shadowGrave: 'shadowGrave.png',
   mirage: 'mirage.png',
+  chainLightning: 'lightning.png',
 }
 
 export function spellIconFile(spell: SpellName): string {
@@ -24,17 +33,27 @@ export function spellIconFile(spell: SpellName): string {
  */
 export const SPELL_ORDER: SpellName[] = (
   Object.keys(SPELL_UNLOCK) as SpellName[]
-).sort((a, b) => SPELL_UNLOCK[a] - SPELL_UNLOCK[b])
+).sort((a, b) => {
+  const diff = SPELL_UNLOCK[a] - SPELL_UNLOCK[b]
+  if (diff !== 0) return diff
+  return a.localeCompare(b)
+})
+
+export function spellManaCost(spell: SpellName): number {
+  return MANA_COSTS[spell] ?? 2
+}
 
 export function spellCharges(spell: SpellName, color: 'w' | 'b'): number {
-  return (color === 'w' ? WHITE_CHARGES : BLACK_CHARGES)[spell]
+  return (color === 'w' ? WHITE_CHARGES : BLACK_CHARGES)[spell] ?? 1
 }
 
 export function isFreeSpell(spell: SpellName): boolean {
   return FREE_ACTIONS.includes(spell)
 }
 
-/** Colours are exclusive: divineGrace is white-only, shadowGrave and mirage black-only. */
+/** Colours are exclusive: berserk and divineGrace are white-only, shadowGrave and mirage black-only. */
 export function isSpellAvailableTo(spell: SpellName, color: 'w' | 'b'): boolean {
-  return spellCharges(spell, color) > 0
+  if (spell === 'divineGrace' || spell === 'berserk') return color === 'w'
+  if (spell === 'shadowGrave' || spell === 'mirage') return color === 'b'
+  return true
 }

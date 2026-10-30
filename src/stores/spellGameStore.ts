@@ -1,14 +1,17 @@
 import { create } from 'zustand'
 import { SpellChessEngine, type SpellState, type PieceType, type SpellName, FREE_ACTIONS } from '@/lib/spellChessEngine'
+import { executeSpell } from '@/lib/spellCoordinator'
 import type { Color } from '@/types'
 import { soundManager } from '@/lib/soundManager'
 
 function copySpellState(s: SpellState): SpellState {
   return {
     ...s,
+    mana: s.mana ? { ...s.mana } : { w: 1, b: 2 },
     bombs: { ...s.bombs },
     frozenSquares: { ...s.frozenSquares },
     shieldedSquares: { ...s.shieldedSquares },
+    blessedSquares: { ...(s.blessedSquares || {}) },
     berserkTransforms: { ...s.berserkTransforms },
     charges: { w: { ...s.charges.w }, b: { ...s.charges.b } },
     impassableSquares: { ...s.impassableSquares },
@@ -107,6 +110,20 @@ export const useSpellGameStore = create<SpellGameState>((set, get) => ({
         castSpell('mirage', square)
         return
       }
+      if (activeSpell === 'barricade') {
+        const piece = engine.getPiece(square)
+        if (!piece && !engine.isImpassable(square)) {
+          castSpell('barricade', square)
+        }
+        return
+      }
+      if (activeSpell === 'chainLightning') {
+        const piece = engine.getPiece(square)
+        if (piece && piece.color !== engine.turn() && piece.type !== 'k') {
+          castSpell('chainLightning', square)
+        }
+        return
+      }
       if (activeSpell === 'shadowGrave') {
         const piece = engine.getPiece(square)
         if (piece && piece.color === engine.turn() && piece.type !== 'k') {
@@ -166,17 +183,12 @@ export const useSpellGameStore = create<SpellGameState>((set, get) => ({
     // free action left jump, shield and portal unusable for the rest of the turn.
     if (hasCastSpellThisTurn && FREE_ACTIONS.includes(spell)) return
 
-    let success = false
-    switch (spell) {
-      case 'freeze': success = engine.castFreeze(square); break
-      case 'jump': success = engine.castJump(square); break
-      case 'blast': success = engine.castBlast(square); break
-      case 'shield': success = engine.castShield(square); break
-      case 'portal': if (portalStart) success = engine.castPortal(portalStart, square); break
-      case 'divineGrace': success = engine.castDivineGrace(square); break
-      case 'shadowGrave': success = engine.castShadowGrave(square); break
-      case 'mirage': if (mirageStart) success = engine.castMirage(mirageStart, square); break
-    }
+    const secondTarget = spell === 'portal' ? portalStart : spell === 'mirage' ? mirageStart : undefined
+    const { success } = executeSpell(engine, {
+      spell,
+      target: square,
+      secondTarget: secondTarget ?? undefined,
+    })
 
     if (success) {
       soundManager.play('move')

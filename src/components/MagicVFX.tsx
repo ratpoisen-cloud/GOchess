@@ -19,6 +19,8 @@ export type VFXType =
   | 'sparkle'
   | 'shield'
   | 'atomic-blast'
+  | 'barricade'
+  | 'lightning'
 
 interface VFXConfig {
   x: number
@@ -58,7 +60,9 @@ const COLORS = {
   portal: ['#a020f0', '#ff00ff', '#5500aa', '#000000'],
   confetti: ['#f0f0f0', '#ff4444', '#121416', '#accent-brand'],
   sparkle: ['#ffd700', '#ffec8b', '#fff8dc', '#daa520'],
-  shield: ['#ffd700', '#ffaa00', '#ffcc44', '#ffee88']
+  shield: ['#ffd700', '#ffaa00', '#ffcc44', '#ffee88'],
+  barricade: ['#8c929a', '#6c727a', '#a0a8b0', '#4a4e54'],
+  lightning: ['#ffffff', '#64c8ff', '#96e0ff', '#32a0ff', '#ffe600']
 }
 
 const FALLBACK_SQUARE_SIZE = 60
@@ -239,6 +243,52 @@ export const MagicVFX = forwardRef<MagicVFXHandle, { boardWidth: number }>(({ bo
             gravity: 0.08,
             friction: 0.95,
             shrink: 0.94
+          })
+        }
+        break
+      case 'barricade':
+        count = 35
+        typeColors = COLORS.barricade
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI - Math.PI / 2
+          const force = Math.random() * 5 + 1
+          newParticles.push({
+            x: config.x + (Math.random() - 0.5) * (config.squareSize || 40),
+            y: config.y + (Math.random() - 0.5) * (config.squareSize || 40),
+            size: Math.random() * 6 + 3,
+            color: typeColors[Math.floor(Math.random() * typeColors.length)],
+            vx: Math.cos(angle) * force,
+            vy: Math.sin(angle) * force - 2,
+            rotation: Math.random() * Math.PI * 2,
+            rotationSpeed: (Math.random() - 0.5) * 0.2,
+            alpha: 1,
+            decay: 0.02,
+            gravity: 0.2,
+            friction: 0.95,
+            shrink: 0.98
+          })
+        }
+        break
+      case 'lightning':
+        count = 45
+        typeColors = COLORS.lightning
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI * 2
+          const force = Math.random() * 9 + 4
+          newParticles.push({
+            x: config.x,
+            y: config.y,
+            size: Math.random() * 4 + 1.5,
+            color: typeColors[Math.floor(Math.random() * typeColors.length)],
+            vx: Math.cos(angle) * force,
+            vy: Math.sin(angle) * force,
+            rotation: Math.random() * Math.PI * 2,
+            rotationSpeed: (Math.random() - 0.5) * 0.5,
+            alpha: 1,
+            decay: 0.035,
+            gravity: 0,
+            friction: 0.92,
+            shrink: 0.93
           })
         }
         break

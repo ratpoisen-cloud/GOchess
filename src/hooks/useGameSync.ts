@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createEngine, type EngineAPI } from '@/lib/engine'
 import { type SpellName, FREE_ACTIONS, TERMINAL_ACTIONS } from '@/lib/spellChessEngine'
+import { executeSpell } from '@/lib/spellCoordinator'
 import { db } from '@/lib/firebase'
 import {
   doc,
@@ -856,19 +857,8 @@ export function useGameSync(roomCode: string | undefined, user: User | null, aut
     const preMoveTurn = gameRef.current.turn()
 
     try {
-      let success = false
       const se = g as any
-      switch (spell) {
-        case 'freeze': success = target ? se.castFreeze(target) : false; break
-        case 'jump': success = target ? se.castJump(target) : false; break
-        case 'blast': success = target ? se.castBlast(target) : false; break
-        case 'shield': success = target ? se.castShield(target) : false; break
-        case 'portal': success = (target && target2) ? se.castPortal(target, target2) : false; break
-        case 'berserk': success = (target && target2) ? se.castBerserk(target, target2) : false; break
-        case 'divineGrace': success = target ? se.castDivineGrace(target) : false; break
-        case 'shadowGrave': success = target ? se.castShadowGrave(target) : false; break
-        case 'mirage': success = (target && target2) ? se.castMirage(target, target2) : false; break
-      }
+      const { success } = executeSpell(se, { spell, target, secondTarget: target2 })
       if (!success) return false
 
       // Optimistic local update

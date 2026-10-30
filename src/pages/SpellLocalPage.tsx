@@ -3,18 +3,16 @@ import ChessBoard from '@/components/board/ChessBoard'
 import { useSpellGameStore } from '@/stores/spellGameStore'
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useBoardWidth } from '@/hooks/useBoardWidth'
-import Card from '@/components/Card'
 import Button from '@/components/Button'
 import { useAuth } from '@/hooks/useAuth'
 import { MagicVFX, type MagicVFXHandle } from '@/components/MagicVFX'
 import SpellRulesModal from '@/components/SpellRulesModal'
 import GameLayout from '@/components/GameLayout'
 import { SpellBar } from '@/components/board/SpellBar'
-import { SpellInfoPanel } from '@/components/board/SpellInfoPanel'
+import { SpellBook } from '@/components/board/SpellBook'
 import PixelConfetti from '@/components/PixelConfetti'
 import PromotionPicker from '@/components/PromotionPicker'
-import { spellIconFile, SPELL_ORDER } from '@/lib/spellMeta'
-import { SPELL_UNLOCK, WHITE_CHARGES, BLACK_CHARGES, type SpellName } from '@/lib/spellChessEngine'
+import { type SpellName } from '@/lib/spellChessEngine'
 import { useBoardStore } from '@/stores/boardStore'
 
 const BASE = import.meta.env.BASE_URL || '/'
@@ -22,16 +20,18 @@ const BASE = import.meta.env.BASE_URL || '/'
 const SPELL_META: Record<SpellName, { label: string; icon: string; desc: string; type: 'free' | 'terminal'; target: 'square' | 'piece' | 'pair' }> = {
   jump:  { label: 'Прыжок',  icon: 'jump.png',    desc: 'Перепрыгнуть фигуру', type: 'free', target: 'piece' },
   shield:{ label: 'Щит',     icon: 'shield.png',  desc: 'Защитить фигуру',    type: 'free', target: 'piece' },
+  barricade:{ label: 'Барьер',icon: 'barricade.png',desc: 'Стена на пустой клетке', type: 'free', target: 'square' },
   portal:{ label: 'Портал',  icon: 'portal.png',  desc: 'Телепорт между двумя клетками', type: 'free', target: 'pair' },
+  chainLightning:{ label: 'Молния',icon: 'lightning.png',desc: 'Удар по фигуре и смежной', type: 'terminal', target: 'piece' },
   freeze:{ label: 'Заморозка',icon: 'freezing.png',desc: 'Заморозить 3x3 область', type: 'terminal', target: 'square' },
   blast: { label: 'Взрыв',   icon: 'bomb.png',    desc: 'Установить мину',   type: 'terminal', target: 'square' },
   berserk:{ label: 'Берсерк',icon: 'berserk.png', desc: 'Превратить фигуру', type: 'terminal', target: 'piece' },
-  divineGrace:{ label: 'Благодать',icon: 'divineGrace.png', desc: 'Снять заморозку в радиусе 1', type: 'terminal', target: 'square' },
+  divineGrace:{ label: 'Благодать',icon: 'divineGrace.png', desc: 'Снять заморозку + благословение', type: 'terminal', target: 'square' },
   shadowGrave:{ label: 'Тень',icon: 'shadowGrave.png',   desc: 'Пожертвовать свою + убить врага', type: 'terminal', target: 'piece' },
   mirage:{ label: 'Мираж',   icon: 'mirage.png',  desc: 'Поменять местами две фигуры', type: 'terminal', target: 'pair' },
 }
 
-const NO_CONFIRM_SPELLS: SpellName[] = ['portal', 'berserk', 'divineGrace', 'shadowGrave', 'mirage']
+const NO_CONFIRM_SPELLS: SpellName[] = ['portal', 'berserk', 'divineGrace', 'shadowGrave', 'mirage', 'barricade', 'chainLightning']
 
 export default function SpellLocalPage() {
   const { user } = useAuth()
@@ -125,6 +125,8 @@ export default function SpellLocalPage() {
         case 'freeze': vfxRef.current?.trigger({ ...center, type: 'ice-shatter' }); break
         case 'jump': vfxRef.current?.trigger({ ...center, type: 'jump' }); break
         case 'shield': vfxRef.current?.trigger({ ...center, type: 'shield' }); break
+        case 'barricade': vfxRef.current?.trigger({ ...center, type: 'barricade' }); break
+        case 'chainLightning': vfxRef.current?.trigger({ ...center, type: 'lightning' }); break
         case 'berserk': vfxRef.current?.trigger({ ...center, type: 'sparkle' }); break
         case 'divineGrace': vfxRef.current?.trigger({ ...center, type: 'sparkle' }); break
         case 'portal':
@@ -434,6 +436,10 @@ export default function SpellLocalPage() {
                   <div
                     ref={boardContainerRef}
                     className="board-container relative overflow-hidden"
+                    // Клики по доске не должны всплывать до game-main-column:
+                    // там click-outside очистка убивала бы выбор заклинания при
+                    // первом клике по фигуре (как в GamePage — см. .board-container).
+                    onClick={(e) => e.stopPropagation()}
                   >
                     <MagicVFX ref={vfxRef} boardWidth={stableWidth} />
                     {isGameOver && winner && (
@@ -558,6 +564,7 @@ export default function SpellLocalPage() {
                     <SpellBar
                       playerColor={turn}
                       currentCharges={spellState.charges[turn] || {}}
+                      mana={spellState.mana?.[turn] ?? 10}
                       turnNumber={turnNumber}
                       isMyTurn={true}
                       hasCastSpellThisTurn={hasCastSpellThisTurn}
@@ -577,77 +584,19 @@ export default function SpellLocalPage() {
                   </div>
                 </div>
 
-                <div className="game-side-column space-y-[var(--space-16)]">
-                  <div className="h-[220px]">
-                    <SpellInfoPanel spell={hoveredSpell || activeSpell} turnNumber={turnNumber} />
-                  </div>
-
-
-                  <Card padding="sm">
-                    <h3 className="text-[10px] font-bold text-text-secondary uppercase tracking-[0.2em] mb-4 text-center">Прогресс</h3>
-
-                    <div className="flex items-center justify-center gap-2 mb-2">
-                      <span className="text-[11px] font-bold text-[var(--accent-brand)]">Ход</span>
-                      <span className="text-[20px] font-bold text-text tracking-wider">{turnNumber}</span>
-                    </div>
-
-                    <button
-                      onClick={() => setIsRulesOpen(true)}
-                      className="text-[9px] font-bold text-text-secondary uppercase tracking-[0.2em] hover:text-[var(--accent-brand)] transition-colors mb-4"
-                    >
-                      Правила
-                    </button>
-
-                    <div className="relative h-1.5 bg-[rgba(255,255,255,0.06)] rounded-[2px] mb-4 mx-1">
-                      <div
-                        className="absolute h-full bg-[var(--accent-brand)] rounded-[2px] transition-all duration-300"
-                        style={{ width: `${Math.min(100, (turnNumber / 40) * 100)}%` }}
-                      />
-                      {[1, 7, 13, 19, 25, 31].map(t => (
-                        <div
-                          key={t}
-                          className="absolute top-1/2 -translate-y-1/2 w-2 h-2 rounded-full border-2"
-                          style={{
-                            left: `${(t / 40) * 100}%`,
-                            borderColor: 'var(--accent-brand)',
-                            backgroundColor: turnNumber >= t ? 'var(--accent-brand)' : 'var(--bg)',
-                            zIndex: 2
-                          }}
-                        />
-                      ))}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {SPELL_ORDER.map(spell => {
-                        const meta = SPELL_META[spell]
-                        const unlockTurn = SPELL_UNLOCK[spell]
-                        const isUnlocked = turnNumber >= unlockTurn
-                        const charge = spellState.charges[turn][spell] || 0
-                        const maxCharge = turn === 'w' ? (WHITE_CHARGES[spell] || 0) : (BLACK_CHARGES[spell] || 0)
-                        return (
-                          <div key={spell} className="flex items-center gap-2 px-1">
-                            <img
-                              src={spellIconFile(spell)}
-                              alt={spell}
-                              className="w-3.5 h-3.5 object-contain"
-                              style={{ imageRendering: 'pixelated', opacity: isUnlocked ? 1 : 0.35 }}
-                            />
-                            <span className={`text-[7px] font-bold uppercase tracking-wider flex-1 ${isUnlocked ? 'text-text' : 'text-text-secondary'}`}>
-                              {meta.label}
-                            </span>
-                            <span className={`text-[7px] font-bold ${charge > 0 ? 'text-[var(--accent-brand)]' : 'text-[var(--danger)]'}`}>
-                              {charge}/{maxCharge}
-                            </span>
-                            {!isUnlocked && (
-                              <span className="text-[7px] font-bold text-text-secondary">
-                                ход {unlockTurn}+
-                              </span>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </Card>
+                <div className="game-side-column">
+                  <SpellBook
+                    playerColor={turn}
+                    mana={spellState.mana?.[turn] ?? 10}
+                    turnNumber={turnNumber}
+                    activeSpell={activeSpell}
+                    hoveredSpell={hoveredSpell}
+                    hasCastSpellThisTurn={hasCastSpellThisTurn}
+                    isMyTurn={!isGameOver}
+                    onSpellClick={(spell: SpellName) => castSpell(spell)}
+                    onSpellHover={setHoveredSpell}
+                    onOpenRules={() => setIsRulesOpen(true)}
+                  />
                 </div>
               </div>
     </GameLayout>

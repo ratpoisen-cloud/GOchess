@@ -1,6 +1,7 @@
 import { forwardRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react'
 import MoveDust from './MoveDust'
 import MoveSplash from './MoveSplash'
+import MoveTeleport from './MoveTeleport'
 import type { MoveFxItem } from '@/lib/boardMove'
 
 const BASE = import.meta.env.BASE_URL || '/'
@@ -10,9 +11,11 @@ export interface MoveFx {
   /** Счётчик запусков: с новым ходом растёт и перезапускает эффекты. */
   seq: number
   /**
-   * Клетки с эффектами: пыль под приземлившейся фигурой и кровь на клетке
-   * снятой фигуры. Обычное взятие — одна клетка с кровью; «епашт» — две
-   * клетки: пыль и кровь играют одновременно.
+   * Клетки с эффектами: пыль под приземлившейся фигурой (обычная — ход на
+   * одно поле, прыжковая `jump` — на два и больше), кровь на клетке снятой
+   * фигуры, столб телепорта при рокировке. Обычное взятие — одна клетка
+   * с кровью; «епашт» — две клетки: пыль и кровь играют одновременно;
+   * рокировка — две клетки с телепортом (король и ладья).
    */
   items: MoveFxItem[]
 }
@@ -179,8 +182,19 @@ const CustomSquare = forwardRef<HTMLDivElement, CustomSquareProps>(function Cust
       {fxKind === 'dust' && (
         <MoveDust key={`dust-${moveFx?.seq}`} delay={animationDuration} />
       )}
+      {fxKind === 'jump' && (
+        <MoveDust
+          key={`jump-${moveFx?.seq}`}
+          delay={animationDuration}
+          duration={900}
+          src={`${BASE}effects/JumpFootDust.gif`}
+        />
+      )}
       {fxKind === 'blood' && (
         <MoveSplash key={`splash-${moveFx?.seq}`} delay={animationDuration} />
+      )}
+      {fxKind === 'teleport' && (
+        <MoveTeleport key={`teleport-${moveFx?.seq}`} delay={animationDuration} />
       )}
 
       {bombs.includes(square) && isSquareVisible && (

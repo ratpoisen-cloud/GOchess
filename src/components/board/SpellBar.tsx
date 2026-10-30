@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { type SpellName, SPELL_UNLOCK, TERMINAL_ACTIONS, FREE_ACTIONS, defaultCharges } from '@/lib/spellChessEngine';
+import {
+  type SpellName,
+  SPELL_UNLOCK,
+  TERMINAL_ACTIONS,
+  FREE_ACTIONS,
+  MANA_COSTS,
+  defaultCharges,
+} from '@/lib/spellChessEngine';
 import { SpellTile } from './SpellTile';
 import { SPELL_DETAILS } from './SpellInfoPanel';
 import type { Color } from '@/types';
@@ -7,6 +14,7 @@ import type { Color } from '@/types';
 interface SpellBarProps {
   playerColor: Color;
   currentCharges: Record<SpellName, number>;
+  mana?: number;
   turnNumber: number;
   isMyTurn: boolean;
   hasCastSpellThisTurn: boolean;
@@ -20,6 +28,7 @@ interface SpellBarProps {
 export const SpellBar: React.FC<SpellBarProps> = ({
   playerColor,
   currentCharges,
+  mana = 10,
   turnNumber,
   isMyTurn,
   hasCastSpellThisTurn,
@@ -73,8 +82,10 @@ export const SpellBar: React.FC<SpellBarProps> = ({
           const unlocked = turnNumber >= unlockTurn;
           const isFreeAction = FREE_ACTIONS.includes(spell);
           const spentThisTurn = hasCastSpellThisTurn && isFreeAction;
+          const cost = MANA_COSTS[spell] ?? 2;
+          const hasEnoughMana = mana >= cost;
           const canCast =
-            !isOpponent && !gameOver && isMyTurn && unlocked && charges > 0 && !spentThisTurn;
+            !isOpponent && !gameOver && isMyTurn && unlocked && hasEnoughMana && !spentThisTurn;
 
           return (
             <SpellTile
@@ -85,6 +96,8 @@ export const SpellBar: React.FC<SpellBarProps> = ({
               isActive={activeSpell === spell}
               noCharges={charges <= 0}
               chargeDots={charges}
+              manaCost={cost}
+              hasEnoughMana={hasEnoughMana}
               disabled={!canCast}
               onClick={() => onSpellClick(spell)}
               onLongPress={handleLongPress}
@@ -126,10 +139,15 @@ export const SpellBar: React.FC<SpellBarProps> = ({
                 <span className="text-[11px] font-bold text-[var(--accent-brand)] uppercase tracking-wider">
                   {details.name}
                 </span>
-                <span className={`text-[7px] font-bold px-1.5 py-0.5 rounded uppercase ${isTerminal ? 'text-[var(--danger)]' : 'text-[var(--accent-brand)]'}`}
-                  style={{ backgroundColor: isTerminal ? 'rgba(193,90,90,0.15)' : 'rgba(163,193,143,0.15)' }}>
-                  {details.type}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[8px] font-bold text-[#5db4ff]">
+                    💧{MANA_COSTS[tooltip.spell]}
+                  </span>
+                  <span className={`text-[7px] font-bold px-1.5 py-0.5 rounded uppercase ${isTerminal ? 'text-[var(--danger)]' : 'text-[var(--accent-brand)]'}`}
+                    style={{ backgroundColor: isTerminal ? 'rgba(193,90,90,0.15)' : 'rgba(163,193,143,0.15)' }}>
+                    {details.type}
+                  </span>
+                </div>
               </div>
               {isLocked && (
                 <p className="text-[8px] text-[var(--danger)] font-bold mb-1">

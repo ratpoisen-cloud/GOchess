@@ -32,7 +32,7 @@ describe('SpellRulesModal', () => {
 
   it('warns that the mine blows on the caster next turn', () => {
     render(<SpellRulesModal isOpen onClose={() => {}} />)
-    expect(screen.getByText(/Взрыв срабатывает не под тем, кто наступил/)).toBeTruthy()
+    expect(screen.getByText(/взрывается в начале следующего хода/)).toBeTruthy()
   })
 
   it('lists every spell with its codex description', () => {
@@ -45,17 +45,15 @@ describe('SpellRulesModal', () => {
 
   it('labels the spell types the way the engine splits them', () => {
     render(<SpellRulesModal isOpen onClose={() => {}} />)
-    expect(screen.getAllByText('свободное').length).toBe(3)
-    expect(screen.getAllByText('завершает ход').length).toBe(6)
+    expect(screen.getAllByText('свободное').length).toBe(4)
+    expect(screen.getAllByText('завершает ход').length).toBe(7)
   })
 
-  it('shows charges per colour, not one shared number', () => {
-    const { container } = render(<SpellRulesModal isOpen onClose={() => {}} />)
-    const text = container.textContent || ''
-    // White-only spells have nothing for black, and vice versa.
-    expect(text).toContain('чёрным нет')
-    expect(text).toContain('белым нет')
-    expect(text.match(/заряды:/g)?.length).toBe(9)
+  it('shows mana cost and color restrictions for spells', () => {
+    render(<SpellRulesModal isOpen onClose={() => {}} />)
+    expect(screen.getAllByText(/💧 \d+/).length).toBe(11)
+    expect(screen.getByText('(только белым)')).toBeTruthy()
+    expect(screen.getAllByText('(только чёрным)').length).toBe(2)
   })
 
   it('dims the spells the other side cannot use', () => {

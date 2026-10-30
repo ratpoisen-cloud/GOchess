@@ -36,8 +36,8 @@ export function squareName(index: number): string {
  *
  * Возвращает `null`, если позиция изменилась не одним ходом:
  * восстановление партии, отмена хода, смена задачи —
- * там пыль из-под ноги показывать нечего. Взятие «епашта» (три
- * изменённые клетки) тоже распознаётся как ход — см. `analyzeMove`.
+ * там пыль из-под ноги показывать нечего. «Епашт» (три изменённые клетки)
+ * и рокировка (четыре) тоже распознаются как ход — см. `analyzeMove`.
  */
 export function findLandedSquare(prevFen: string, nextFen: string): string | null {
   return analyzeMove(prevFen, nextFen)?.landed ?? null
@@ -45,20 +45,34 @@ export function findLandedSquare(prevFen: string, nextFen: string): string | nul
 
 /** Ход, опознанный по двум соседним позициям. */
 export interface AnalyzedMove {
-  /** Клетка, на которую встала атакующая фигура — на ней пыль из-под ноги. */
+  /**
+   * Клетка, на которую встала атакующая фигура — на ней пыль из-под ноги.
+   * У рокировки — клетка короля.
+   */
   landed: string
+  /**
+   * Клетка, откуда ушла фигура. Нужна, чтобы по расстоянию выбрать анимацию:
+   * ход на одно поле — обычная пыль, дальше — прыжковая (`jump`).
+   * `null` быть не должно, но на всякий случай пыль считается стандартной.
+   */
+  from: string | null
   /**
    * Клетка, с которой снята фигура — на ней всплеск крови.
    * `null`, если взятия не было. У обычного взятия совпадает с `landed`,
    * у «епашта» — соседняя клетка (снятая пешка стоит в стороне от приземления).
    */
   captured: string | null
+  /**
+   * Рокировка: клетки, куда телепортируются король и ладья.
+   * `null`, если это не рокировка.
+   */
+  castling: { king: string; rook: string } | null
 }
 
 /** Виды эффектов, которые играются на клетках после хода. */
-export type MoveFxKind = 'dust' | 'blood'
+export type MoveFxKind = 'dust' | 'jump' | 'blood' | 'teleport'
 
-/** Эффект на одной клетке: пыль под приземлившейся фигурой или кровь снятой. */
+/** Эффект на одной клетке: пыль, прыжковая пыль, кровь снятой или телепорт. */
 export interface MoveFxItem {
   square: string
   kind: MoveFxKind
@@ -76,8 +90,11 @@ export interface MoveFxItem {
  * проверяется (пешка пришла по диагонали, снята по вертикали), чтобы случайные
  * трёхклеточные изменения — например, восстановление партии — не счились ходом.
  *
- * Всё остальное (восстановление, отмена, смена задачи, рокировка — четыре
- * клетки) не ход и возвращает `null`.
+ * «Рокировка» (четыре изменённые клетки): король и ладья поменялись местами —
+ * см. `analyzeCastling`, там тоже строгая геометрия.
+ *
+ * Всё остальное (восстановление, отмена, смена задачи) не ход и возвращает
+ * `null`.
  */
 export function analyzeMove(prevFen: string, nextFen: string): AnalyzedMove | null {
   const before = fenPlacement(prevFen)
@@ -91,6 +108,7 @@ export function analyzeMove(prevFen: string, nextFen: string): AnalyzedMove | nu
 
   if (changed.length === 2) return analyzeSimpleMove(before, after, changed)
   if (changed.length === 3) return analyzeEnPassant(before, after, changed)
+  if (changed.length === 4) return analyzeCastling(before, after, changed)
   return null
 }
 
@@ -100,12 +118,21 @@ function analyzeSimpleMove(before: string[], after: string[], changed: number[])
   if (landedSquares.length !== 1) return null
   const landed = landedSquares[0]
 
+  // Клетка отправления — та, что после хода пуста.
+  const origin = changed.find((i) => after[i] === '')
+  if (origin === undefined) return null
+
   const victim = before[landed]
   const captured = victim !== '' && isOppositeColor(victim, after[landed])
     ? squareName(landed)
     : null
 
-  return { landed: squareName(landed), captured }
+  return {
+    landed: squareName(landed),
+    from: squareName(origin),
+    captured,
+    castling: null,
+  }
 }
 
 /**
@@ -141,7 +168,63 @@ function analyzeEnPassant(before: string[], after: string[], changed: number[]):
   if (fileOf(victim) !== fileOf(landed)) return null
   if (Math.abs(rowOf(victim) - rowOf(landed)) !== 1) return null
 
-  return { landed: squareName(landed), captured: squareName(victim) }
+  return { landed: squareName(landed), from: squareName(mover), captured: squareName(victim), castling: null }
+}
+
+/**
+ * Рокировка: четыре изменённые клетки — король и ладья поменялись местами.
+ *
+ * Из четырёх клеток две освободились (откуда ушли) и две заняты (куда встали).
+ * Проверяем геометрию, чтобы случайное четырёхклеточное изменение —
+ * восстановление партии, отмена — не счелось рокировкой:
+ *
+ * - король вышел с e-вертикали (file 4) ровно на две клетки — на g или c;
+ * - ладья пришла с угла той же горизонтали — с h (при короле на g) или
+ *   с a (при короле на c) — на соседнюю с королём клетку (f или d);
+ * - цвет короля и ладьи одинаков.
+ */
+function analyzeCastling(before: string[], after: string[], changed: number[]): AnalyzedMove | null {
+  // Клетки назначения: на них после хода стоят король и ладья.
+  const kingLanding = changed.find((i) => after[i] === 'K' || after[i] === 'k')
+  const rookLanding = changed.find((i) => after[i] === 'R' || after[i] === 'r')
+  if (kingLanding === undefined || rookLanding === undefined) return null
+  // Клетки отправления: оттуда они ушли.
+  const kingOrigin = changed.find((i) => before[i] === 'K' || before[i] === 'k')
+  const rookOrigin = changed.find((i) => before[i] === 'R' || before[i] === 'r')
+  if (kingOrigin === undefined || rookOrigin === undefined) return null
+
+  // Каждая фигура встала на пустую клетку (рокировка без взятия)...
+  if (before[kingLanding] !== '' || before[rookLanding] !== '') return null
+  // ...а свои клетки освободились.
+  if (after[kingOrigin] !== '' || after[rookOrigin] !== '') return null
+  // Цвета согласованы: король и ладья одного цвета, и это их исходные фигуры.
+  if (isOppositeColor(before[kingOrigin], after[kingLanding])) return null
+  if (isOppositeColor(before[rookOrigin], after[rookLanding])) return null
+  if (isOppositeColor(after[kingLanding], after[rookLanding])) return null
+
+  // Всё на одной горизонтали.
+  const rank = rowOf(kingOrigin)
+  if (rowOf(kingLanding) !== rank || rowOf(rookOrigin) !== rank || rowOf(rookLanding) !== rank) return null
+  // Король — с e-вертикали, отходит ровно на две клетки: g (короткая) или c (длинная).
+  if (fileOf(kingOrigin) !== 4) return null
+  const kingFile = fileOf(kingLanding)
+  // Ладья — с угла и встала рядом с королём.
+  if (kingFile === 6) {
+    // Короткая: король g, ладья h → f.
+    if (fileOf(rookOrigin) !== 7 || fileOf(rookLanding) !== 5) return null
+  } else if (kingFile === 2) {
+    // Длинная: король c, ладья a → d.
+    if (fileOf(rookOrigin) !== 0 || fileOf(rookLanding) !== 3) return null
+  } else {
+    return null
+  }
+
+  return {
+    landed: squareName(kingLanding),
+    from: squareName(kingOrigin),
+    captured: null,
+    castling: { king: squareName(kingLanding), rook: squareName(rookLanding) },
+  }
 }
 
 /** Индекс вертикали клетки (0 = a, 7 = h). */
@@ -157,17 +240,40 @@ function rowOf(index: number): number {
 /**
  * Эффекты одного хода — что и на каких клетках показывать.
  *
- * Обычное взятие: клетка приземления и клетка снятой фигуры совпадают —
- * кровь закрывает пыль, поэтому остаётся только кровь. «Епашт»: пыль под
- * приземлившейся пешкой и кровь на отдельной клетке снятой — играют вместе.
+ * Рокировка: столб телепорта на клетках короля и ладьи — они «прилетают»,
+ * а не идут ногами, поэтому пыль тут неуместна. Обычное взятие: клетка
+ * приземления и клетка снятой фигуры совпадают — кровь закрывает пыль,
+ * поэтому остаётся только кровь. «Епашт»: пыль под приземлившейся пешкой
+ * и кровь на отдельной клетке снятой — играют вместе.
+ *
+ * Пыль двух видов: ход на одно поле — обычная (`dust`, пыль из-под ноги),
+ * на два и больше — прыжковая (`jump`, `JumpFootDust.gif`): кони, двойные
+ * шаги пешек, ходы слонов/ладей/ферзей вглубь. Расстояние — чебышёвское
+ * (максимум из разницы вертикали и горизонтали): конь g1→f3 = 2.
  */
 export function moveEffects(move: AnalyzedMove): MoveFxItem[] {
+  if (move.castling) {
+    return [
+      { square: move.castling.king, kind: 'teleport' },
+      { square: move.castling.rook, kind: 'teleport' },
+    ]
+  }
   if (move.captured === move.landed) {
     return [{ square: move.landed, kind: 'blood' }]
   }
-  const items: MoveFxItem[] = [{ square: move.landed, kind: 'dust' }]
+  const isJump = move.from !== null && squareDistance(move.from, move.landed) > 1
+  const items: MoveFxItem[] = [{ square: move.landed, kind: isJump ? 'jump' : 'dust' }]
   if (move.captured !== null) items.push({ square: move.captured, kind: 'blood' })
   return items
+}
+
+/** Расстояние между клетками в клетках (чебышёвское): ход коня g1→f3 = 2. */
+function squareDistance(a: string, b: string): number {
+  const fileA = a.charCodeAt(0) - 97
+  const fileB = b.charCodeAt(0) - 97
+  const rankA = Number(a[1])
+  const rankB = Number(b[1])
+  return Math.max(Math.abs(fileA - fileB), Math.abs(rankA - rankB))
 }
 
 /** Фигуры разных цветов: FEN пишет белые заглавными, чёрные — строчными. */

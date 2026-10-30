@@ -11,33 +11,34 @@ import { SPELL_UNLOCK, FREE_ACTIONS, TERMINAL_ACTIONS, type SpellName } from '@/
 const ALL: SpellName[] = [
   'jump', 'shield', 'freeze', 'portal', 'blast',
   'berserk', 'divineGrace', 'shadowGrave', 'mirage',
+  'barricade', 'chainLightning',
 ]
 
 describe('SPELL_ORDER', () => {
   it('lists every spell exactly once', () => {
-    expect(SPELL_ORDER).toHaveLength(9)
-    expect(new Set(SPELL_ORDER).size).toBe(9)
+    expect(SPELL_ORDER).toHaveLength(11)
+    expect(new Set(SPELL_ORDER).size).toBe(11)
     expect([...SPELL_ORDER].sort()).toEqual([...ALL].sort())
   })
 
   it('is sorted by unlock, so blast comes last rather than fifth', () => {
-    // The offline page used to hardcode its own order and showed blast as the
-    // fifth tile even though it unlocks last.
     const unlocks = SPELL_ORDER.map(s => SPELL_UNLOCK[s])
     expect(unlocks).toEqual([...unlocks].sort((a, b) => a - b))
-    expect(SPELL_ORDER[SPELL_ORDER.length - 1]).toBe('blast')
+    expect(SPELL_UNLOCK[SPELL_ORDER[SPELL_ORDER.length - 1]]).toBe(31)
   })
 
   it('agrees with the code on every unlock step', () => {
     expect(SPELL_UNLOCK).toEqual({
       jump: 1,
       shield: 7,
+      barricade: 7,
       berserk: 13,
+      chainLightning: 13,
       freeze: 19,
       portal: 19,
+      mirage: 19,
       divineGrace: 25,
       shadowGrave: 25,
-      mirage: 25,
       blast: 31,
     })
   })
@@ -64,14 +65,14 @@ describe('spellCharges', () => {
 })
 
 describe('isFreeSpell', () => {
-  it('treats jump, shield and portal as free actions', () => {
-    for (const spell of ['jump', 'shield', 'portal'] as SpellName[]) {
+  it('treats jump, shield, portal and barricade as free actions', () => {
+    for (const spell of ['jump', 'shield', 'portal', 'barricade'] as SpellName[]) {
       expect(isFreeSpell(spell)).toBe(true)
     }
   })
 
   it('treats the rest as terminal', () => {
-    for (const spell of ['freeze', 'blast', 'berserk', 'divineGrace', 'shadowGrave', 'mirage'] as SpellName[]) {
+    for (const spell of ['freeze', 'blast', 'berserk', 'divineGrace', 'shadowGrave', 'mirage', 'chainLightning'] as SpellName[]) {
       expect(isFreeSpell(spell)).toBe(false)
     }
   })

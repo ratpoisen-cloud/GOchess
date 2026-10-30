@@ -28,7 +28,7 @@ import PromotionPicker from '@/components/PromotionPicker'
 import { usePgnCopy } from '@/hooks/usePgnCopy'
 import { MagicVFX, type MagicVFXHandle } from '@/components/MagicVFX'
 import { SpellBar } from '@/components/board/SpellBar'
-import { SpellInfoPanel } from '@/components/board/SpellInfoPanel'
+import { SpellBook } from '@/components/board/SpellBook'
 
 const modeNames: Record<string, string> = {
   classic: 'Классика',
@@ -134,6 +134,22 @@ export default function GamePage() {
     setPendingPromotion(null)
   }, [])
 
+  const handleSpellSelect = useCallback((spell: SpellName) => {
+    if (activeSpell === spell) {
+      clearSpellSelection()
+      return
+    }
+    if (spell === 'berserk') {
+      clearSpellSelection()
+      setActiveSpell('berserk')
+      addToast('Выберите свою фигуру для берсерка', 'info')
+    } else {
+      clearSpellSelection()
+      setActiveSpell(spell)
+      addToast('Выберите цель для магии', 'info')
+    }
+  }, [activeSpell, clearSpellSelection, addToast])
+
   // A selection is only meaningful on your own turn while the game runs —
   // otherwise a stale pendingTarget fired with a single click next turn.
   useEffect(() => {
@@ -203,6 +219,8 @@ const getSquareCenter = (square: string) => {
         case 'freeze': vfxRef.current?.trigger({ ...center, type: 'ice-shatter' }); break
         case 'jump': vfxRef.current?.trigger({ ...center, type: 'jump' }); break
         case 'shield': vfxRef.current?.trigger({ ...center, type: 'shield' }); break
+        case 'barricade': vfxRef.current?.trigger({ ...center, type: 'barricade' }); break
+        case 'chainLightning': vfxRef.current?.trigger({ ...center, type: 'lightning' }); break
         case 'berserk': vfxRef.current?.trigger({ ...center, type: 'sparkle' }); break
         case 'divineGrace': vfxRef.current?.trigger({ ...center, type: 'sparkle' }); break
         case 'blast': vfxRef.current?.trigger({ ...center, type: 'blast' }); break
@@ -231,8 +249,16 @@ const getSquareCenter = (square: string) => {
     if (gameOver || !isMyTurn) return
 
     if (activeSpell && castSpell) {
-      const noConfirmSpells: SpellName[] = ['portal', 'berserk', 'divineGrace', 'shadowGrave', 'mirage']
+      const noConfirmSpells: SpellName[] = ['portal', 'berserk', 'divineGrace', 'shadowGrave', 'mirage', 'barricade', 'chainLightning']
       if (noConfirmSpells.includes(activeSpell)) {
+        if (activeSpell === 'barricade') {
+          if (await handleCastSpell('barricade', square)) clearSpellSelection()
+          return
+        }
+        if (activeSpell === 'chainLightning') {
+          if (await handleCastSpell('chainLightning', square)) clearSpellSelection()
+          return
+        }
         if (activeSpell === 'portal') {
           if (!portalStart) { setPortalStart(square); return }
           if (await handleCastSpell('portal', portalStart, square)) clearSpellSelection()
@@ -621,6 +647,7 @@ const getSquareCenter = (square: string) => {
               <SpellBar
                 playerColor={playerColor === 'w' ? 'b' : 'w'}
                 currentCharges={parsedSpellState?.charges[playerColor === 'w' ? 'b' : 'w'] ?? defaultCharges(playerColor === 'w' ? 'b' : 'w')}
+                mana={parsedSpellState?.mana?.[playerColor === 'w' ? 'b' : 'w'] ?? 10}
                 turnNumber={turnNumber}
                 isMyTurn={false}
                 hasCastSpellThisTurn={false}
@@ -751,26 +778,13 @@ const getSquareCenter = (square: string) => {
               <SpellBar
                 playerColor={playerColor || 'w'}
                 currentCharges={activeCharges ?? defaultCharges(playerColor === 'w' ? 'w' : 'b')}
+                mana={parsedSpellState?.mana?.[playerColor || 'w'] ?? 10}
                 turnNumber={turnNumber}
                 isMyTurn={isMyTurn}
                 hasCastSpellThisTurn={hasCastSpellThisTurn}
                 activeSpell={activeSpell}
                 gameOver={gameOver}
-                onSpellClick={(spell) => {
-                  if (activeSpell === spell) {
-                    clearSpellSelection()
-                    return
-                  }
-                  if (spell === 'berserk') {
-                    clearSpellSelection()
-                    setActiveSpell('berserk')
-                    addToast('Выберите свою фигуру для берсерка', 'info')
-                  } else {
-                    clearSpellSelection()
-                    setActiveSpell(spell)
-                    addToast(`Выберите цель для магии`, 'info')
-                  }
-                }}
+                onSpellClick={handleSpellSelect}
                 onSpellHover={setHoveredSpell}
               />
             </div>
@@ -802,12 +816,18 @@ const getSquareCenter = (square: string) => {
 
         <div className="game-side-column space-y-[var(--space-20)]">
           {isSpellMode && (
-            <div className="h-[220px]">
-              <SpellInfoPanel 
-                spell={hoveredSpell || activeSpell} 
-                turnNumber={turnNumber} 
-              />
-            </div>
+            <SpellBook
+              playerColor={playerColor || 'w'}
+              mana={parsedSpellState?.mana?.[playerColor || 'w'] ?? 10}
+              turnNumber={turnNumber}
+              activeSpell={activeSpell}
+              hoveredSpell={hoveredSpell}
+              hasCastSpellThisTurn={hasCastSpellThisTurn}
+              isMyTurn={isMyTurn}
+              onSpellClick={handleSpellSelect}
+              onSpellHover={setHoveredSpell}
+              onOpenRules={() => setIsRulesOpen(true)}
+            />
           )}
 
           {!opponentJoined && (

@@ -7,8 +7,10 @@ interface SpellTileProps {
   unlocked: boolean;
   unlockTurn: number;
   isActive: boolean;
-  noCharges: boolean;
-  chargeDots: number;
+  noCharges?: boolean;
+  chargeDots?: number;
+  manaCost?: number;
+  hasEnoughMana?: boolean;
   disabled?: boolean;
   onClick: () => void;
   onMouseEnter?: () => void;
@@ -21,8 +23,8 @@ export const SpellTile: React.FC<SpellTileProps> = ({
   unlocked,
   unlockTurn,
   isActive,
-  noCharges,
-  chargeDots,
+  noCharges = false,
+  hasEnoughMana = true,
   disabled = false,
   onClick,
   onLongPress,
@@ -45,7 +47,7 @@ export const SpellTile: React.FC<SpellTileProps> = ({
     }
   }, [])
 
-  const dimmed = !unlocked || noCharges
+  const dimmed = !unlocked || !hasEnoughMana || noCharges
 
   return (
     <button
@@ -64,14 +66,6 @@ export const SpellTile: React.FC<SpellTileProps> = ({
         ${disabled ? 'cursor-default opacity-50' : 'cursor-pointer'}
       `}
     >
-      {unlocked && chargeDots > 0 && (
-        <div className="absolute top-0.5 flex items-center justify-center gap-[2px]">
-          {Array.from({ length: chargeDots }).map((_, i) => (
-            <span key={i} className="w-[4px] h-[4px] rounded-full bg-[var(--accent-brand)]" />
-          ))}
-        </div>
-      )}
-
       <img
         src={spellIconFile(spell)}
         alt={spell}
@@ -80,7 +74,7 @@ export const SpellTile: React.FC<SpellTileProps> = ({
       />
 
       {!unlocked && (
-        <span className="absolute inset-0 flex items-center justify-center text-[14px] font-bold text-white">
+        <span className="absolute inset-0 flex items-center justify-center text-[14px] font-bold text-white drop-shadow">
           {unlockTurn}
         </span>
       )}
